@@ -50,6 +50,11 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
 
    // Writer thread + bounded queue (NDTiff-style back-pressure).
    private final ExecutorService writeExecutor;
+   // Prepares an image's pyramid levels (downsampling and the backend's own encode+write) on
+   // several threads; the single writer thread then only awaits the result and does the
+   // lightweight bookkeeping (metadata append, index updates) in queued order. Bypassed for a
+   // sharded dataset, where several chunks can land in the same shard file (see writeAllLevels).
+   private final ExecutorService encodeExecutor;
    private final LinkedBlockingQueue<FutureTask<Void>> writingQueue;
    private final int writingQueueMaxSize;
    private volatile Exception writingException;
@@ -122,6 +127,7 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
          t.setDaemon(true);
          return t;
       });
+      this.encodeExecutor = newEncodeExecutor();
    }
 
    /** Open an existing dataset for reading. */
@@ -154,6 +160,7 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
          t.setDaemon(true);
          return t;
       });
+      this.encodeExecutor = newEncodeExecutor();
       String summary = null;
       try {
          Map<String, Object> rootAttrs = backend.readGroupJson("");
@@ -222,9 +229,13 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
       // sidecar append happens on the writer thread.
       perImageMeta.put(axesKey, metadataJson);
 
-      // Levels this write will produce. Downsampled pixels are computed on the writer thread,
-      // keeping putImage latency on the acquisition thread minimal; until they are written,
-      // reads of the higher levels are synthesized on demand from the pending base image.
+      // Levels this write will produce. Downsampling and the backend's encode+write run on the
+      // encode pool (parallel across images, not across levels of the same image, since each
+      // level's pixels depend on the previous one); until they are written, reads of the higher
+      // levels are synthesized on demand from the pending base image. Sharded datasets keep this
+      // on the writer thread instead: several chunks can land in the same shard file, and that
+      // read-modify-write has not been validated for concurrent callers (see
+      // ConcurrentWriteBlockStressTest, which only covers the unsharded, one-file-per-chunk case).
       final int firstLevel = explicitLevel >= 0 ? explicitLevel : 0;
       final int lastLevel = explicitLevel >= 0 ? explicitLevel
             : (config.isAutoDownsample() ? numResLevels - 1 : 0);
@@ -236,22 +247,36 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
          keysByLevel.computeIfAbsent(level, k -> ConcurrentHashMap.newKeySet()).add(axesKey);
       }
 
+      final Future<Void> written = config.isSharding() ? null : encodeExecutor.submit(
+            () -> writeAllLevels(posIndex, pixels, pt, firstLevel, lastLevel, axesCopy));
+
       return submitWrite(() -> {
-         ensurePositionInitialized(posIndex);
-         Object cur = pixels;
-         int w = levelWidth(firstLevel);
-         int h = levelHeight(firstLevel);
-         writeLevel(posIndex, firstLevel, axesCopy, cur);
-         for (int level = firstLevel + 1; level <= lastLevel; level++) {
-            cur = Downsampler.downsample(cur, w, h, pt);
-            w = Downsampler.downWidth(w);
-            h = Downsampler.downHeight(h);
-            writeLevel(posIndex, level, axesCopy, cur);
+         if (written != null) {
+            await(written);
+         } else {
+            writeAllLevels(posIndex, pixels, pt, firstLevel, lastLevel, axesCopy);
          }
          perImageMeta.append(axesCopy, metadataJson);
          pending.remove(pendingKey(firstLevel, axesKey));
          return null;
       });
+   }
+
+   /** Downsamples and writes every pyramid level of one image, from {@code firstLevel} on. */
+   private Void writeAllLevels(int posIndex, Object pixels, PixelType pt, int firstLevel,
+                               int lastLevel, Map<String, Object> axesCopy) throws Exception {
+      ensurePositionInitialized(posIndex);
+      Object cur = pixels;
+      int w = levelWidth(firstLevel);
+      int h = levelHeight(firstLevel);
+      writeLevel(posIndex, firstLevel, axesCopy, cur);
+      for (int level = firstLevel + 1; level <= lastLevel; level++) {
+         cur = Downsampler.downsample(cur, w, h, pt);
+         w = Downsampler.downWidth(w);
+         h = Downsampler.downHeight(h);
+         writeLevel(posIndex, level, axesCopy, cur);
+      }
+      return null;
    }
 
    private void writeLevel(int posIndex, int level, Map<String, Object> axes, Object pix)
@@ -584,6 +609,9 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
       if (writeExecutor != null) {
          writeExecutor.shutdown();
       }
+      if (encodeExecutor != null) {
+         encodeExecutor.shutdown();
+      }
       perImageMeta.close();
       backend.close();
    }
@@ -634,6 +662,28 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
       if (writingException != null) {
          throw new RuntimeException("A previous write failed", writingException);
       }
+   }
+
+   /** The result of work handed to the encode pool, with its failure unwrapped. */
+   private static <T> T await(Future<T> prepared) throws Exception {
+      try {
+         return prepared.get();
+      } catch (ExecutionException e) {
+         Throwable cause = e.getCause();
+         if (cause instanceof Exception) {
+            throw (Exception) cause;
+         }
+         throw e;
+      }
+   }
+
+   private static ExecutorService newEncodeExecutor() {
+      int encoders = Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors() - 1));
+      return Executors.newFixedThreadPool(encoders, r -> {
+         Thread t = new Thread(r, "OMEZarr encoder");
+         t.setDaemon(true);
+         return t;
+      });
    }
 
    // -------------------------------------------------------------------------
