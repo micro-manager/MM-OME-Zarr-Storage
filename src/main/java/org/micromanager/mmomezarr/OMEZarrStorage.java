@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -330,32 +331,62 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
       final int target = newNumLevels;
       Future<Void> f = submitWrite(() -> {
          for (int level = oldLevels; level < target; level++) {
-            for (Integer posIndex : new ArrayList<>(initializedPositions)) {
-               ensureLevelArrayAt(posIndex, level, target);
-               // Back-fill from the previous level for every known image.
-               Set<String> keys = keysByLevel.getOrDefault(level - 1, java.util.Collections.emptySet());
-               for (String key : new ArrayList<>(keys)) {
-                  Map<String, Object> axes = AxesKey.deserialize(key);
-                  if (multiPosition
-                        && AxesKey.intValue(axes, config.getPositionAxis(), 0) != posIndex) {
-                     continue;
-                  }
-                  Object prev = readPlane(posIndex, level - 1, axes);
-                  if (prev == null) {
-                     continue;
-                  }
-                  Object down = Downsampler.downsample(prev, levelWidth(level - 1),
-                        levelHeight(level - 1), pixelType);
-                  writeLevel(posIndex, level, axes, down);
-                  keysByLevel.computeIfAbsent(level, k -> ConcurrentHashMap.newKeySet()).add(key);
-               }
-            }
+            backfillLevel(level, target);
          }
          numResLevels = target;
          rewriteAllImageGroupMetadata();
          return null;
       });
       awaitWrite(f);
+   }
+
+   /**
+    * Back-fills one pyramid level by downsampling every known image at the level below it,
+    * across every position. A level is always fully written before the next one starts, since
+    * that one reads it. Within a level, each image's read + downsample + write is independent
+    * (a distinct source plane, a distinct destination chunk), so they run on the encode pool —
+    * the same one {@link #putImageInternal} uses — except for a sharded dataset, where several
+    * chunks can land in the same shard file (see {@link #writeAllLevels}).
+    */
+   private void backfillLevel(int level, int target) throws Exception {
+      List<Callable<Void>> tasks = new ArrayList<>();
+      for (Integer posIndex : new ArrayList<>(initializedPositions)) {
+         ensureLevelArrayAt(posIndex, level, target);
+         levelShape(posIndex, level - 1); // open the source array on this thread first
+         Set<String> keys = keysByLevel.getOrDefault(level - 1, java.util.Collections.emptySet());
+         for (String key : new ArrayList<>(keys)) {
+            Map<String, Object> axes = AxesKey.deserialize(key);
+            if (multiPosition
+                  && AxesKey.intValue(axes, config.getPositionAxis(), 0) != posIndex) {
+               continue;
+            }
+            final int pos = posIndex;
+            tasks.add(() -> {
+               Object prev = readPlane(pos, level - 1, axes);
+               if (prev == null) {
+                  return null;
+               }
+               Object down = Downsampler.downsample(prev, levelWidth(level - 1),
+                     levelHeight(level - 1), pixelType);
+               writeLevel(pos, level, axes, down);
+               keysByLevel.computeIfAbsent(level, k -> ConcurrentHashMap.newKeySet()).add(key);
+               return null;
+            });
+         }
+      }
+      if (config.isSharding()) {
+         for (Callable<Void> task : tasks) {
+            task.call();
+         }
+         return;
+      }
+      List<Future<Void>> futures = new ArrayList<>(tasks.size());
+      for (Callable<Void> task : tasks) {
+         futures.add(encodeExecutor.submit(task));
+      }
+      for (Future<Void> future : futures) {
+         await(future);
+      }
    }
 
    // -------------------------------------------------------------------------
