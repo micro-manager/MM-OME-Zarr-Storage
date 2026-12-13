@@ -68,7 +68,10 @@ public final class WriteBenchmark {
             512, mb / 2);
       b.planes("2048x2048, chunked 512, 4 levels, Blosc-Zstd", 2048, 4, Compression.BLOSC_ZSTD,
             512, mb / 4);
-      b.pyramidBackfill("pyramid back-fill, 2048x2048, 1 -> 4 levels", 2048, mb / 4);
+      b.pyramidBackfill("pyramid back-fill, 2048x2048, uncompressed, 1 -> 4 levels", 2048,
+            Compression.NONE, 48);
+      b.pyramidBackfill("pyramid back-fill, 2048x2048, Blosc-Zstd, 1 -> 4 levels", 2048,
+            Compression.BLOSC_ZSTD, 48);
    }
 
    // -------------------------------------------------------------------------
@@ -126,12 +129,19 @@ public final class WriteBenchmark {
       deleteTree(dir);
    }
 
-   /** Writes a single-resolution-level dataset, then measures backfilling it up to 4 levels. */
-   private void pyramidBackfill(String name, int size, long mb) throws Exception {
+   /**
+    * Writes a single-resolution-level dataset of {@code count} images, then measures
+    * backfilling it up to 4 levels. {@code count} is fixed rather than scaled from the
+    * command-line megabyte budget, since this case measures the back-fill call itself, not the
+    * acquisition that precedes it.
+    */
+   private void pyramidBackfill(String name, int size, Compression compression, long count)
+         throws Exception {
       Path dir = freshDir();
       short[][] frames = frames(size, size, 8);
-      long count = Math.max(8, mb * 1_000_000L / (2L * size * size));
-      OMEZarrStorageConfig cfg = new OMEZarrStorageConfig().numResolutionLevels(1);
+      OMEZarrStorageConfig cfg = new OMEZarrStorageConfig()
+            .numResolutionLevels(1)
+            .compression(compression);
       OMEZarrStorage s = new OMEZarrStorage(dir.toString(), "bench", null, cfg);
       for (int i = 0; i < count; i++) {
          s.putImage(frames[i % frames.length], META, axes(i), false, 16, size, size);
