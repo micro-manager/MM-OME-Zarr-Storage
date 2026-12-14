@@ -6,6 +6,7 @@ import dev.zarr.zarrjava.store.StoreHandle;
 import dev.zarr.zarrjava.v3.Array;
 import dev.zarr.zarrjava.v3.ArrayMetadata;
 import dev.zarr.zarrjava.v3.DataType;
+import dev.zarr.zarrjava.v3.codec.Codec;
 import dev.zarr.zarrjava.v3.codec.CodecBuilder;
 
 import java.nio.ByteBuffer;
@@ -52,12 +53,15 @@ public final class ZarrJavaBackend implements ArrayBackend {
             ? c -> c.withSharding(finalShard, inner -> configureCodecs(inner, comp))
             : c -> configureCodecs(c, comp);
 
+      Codec[] codecs = codecFn.apply(new CodecBuilder(dataType)).build();
+      FloatSafeBytesCodec.replaceIn(codecs);
+
       dev.zarr.zarrjava.v3.ArrayMetadataBuilder builder = Array.metadataBuilder()
             .withShape(shape)
             .withDataType(dataType)
             .withChunkShape(chunkShape)
             .withFillValue(0)
-            .withCodecs(codecFn);
+            .withCodecs(codecs);
       if (dimensionNames != null) {
          builder = builder.withDimensionNames(dimensionNames);
       }
@@ -71,7 +75,18 @@ public final class ZarrJavaBackend implements ArrayBackend {
    @Override
    public void openArray(String arrayId, String relPath) throws Exception {
       StoreHandle handle = store.resolve(relPath);
-      arrays.put(arrayId, Array.open(handle));
+      // Rebuild the array around the metadata read from disk, with the bytes codec replaced
+      // (zarr-java 0.0.4 can not encode float32 arrays; see FloatSafeBytesCodec).
+      ArrayMetadata meta = Array.open(handle).metadata;
+      FloatSafeBytesCodec.replaceIn(meta.codecs);
+      arrays.put(arrayId, new OpenedArray(handle, meta));
+   }
+
+   /** Gives access to the constructor of a zarr-java array for metadata already read. */
+   private static final class OpenedArray extends Array {
+      OpenedArray(StoreHandle handle, ArrayMetadata metadata) throws Exception {
+         super(handle, metadata);
+      }
    }
 
    @Override
