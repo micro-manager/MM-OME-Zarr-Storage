@@ -82,9 +82,7 @@ class FloatRoundTripTest {
    @Test
    void floatPixelsRoundTripWithShardingAndSmallChunks(@TempDir Path dir) throws Exception {
       OMEZarrStorageConfig config = new OMEZarrStorageConfig()
-            .chunkXY(4, 4).sharding(true, 1)
-            // Not the default (zstd): reading sharded zstd data fails, for any pixel type.
-            .compression(Compression.BLOSC_ZSTD);
+            .chunkXY(4, 4).sharding(true, 2);
       OMEZarrStorage store = new OMEZarrStorage(dir.toString(), "s", null, config);
       for (int t = 0; t < 3; t++) {
          store.putImage(frame(t, 0), null, axes(t, 0), false, 32, H, W);

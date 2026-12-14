@@ -48,18 +48,20 @@ public final class ZarrJavaBackend implements ArrayBackend {
          throws Exception {
       DataType dataType = DataType.valueOf(dtype.toUpperCase());
       final String comp = compressionId;
-      final int[] finalShard = shardShape;
-      Function<CodecBuilder, CodecBuilder> codecFn = finalShard != null
-            ? c -> c.withSharding(finalShard, inner -> configureCodecs(inner, comp))
+      // With sharding, the chunk grid of the array is made of shards (one file each), and
+      // the sharding codec divides each shard into the chunks proper.
+      final int[] innerChunkShape = chunkShape;
+      Function<CodecBuilder, CodecBuilder> codecFn = shardShape != null
+            ? c -> c.withSharding(innerChunkShape, inner -> configureCodecs(inner, comp))
             : c -> configureCodecs(c, comp);
 
       Codec[] codecs = codecFn.apply(new CodecBuilder(dataType)).build();
-      FloatSafeBytesCodec.replaceIn(codecs);
+      CodecFixes.replaceIn(codecs);
 
       dev.zarr.zarrjava.v3.ArrayMetadataBuilder builder = Array.metadataBuilder()
             .withShape(shape)
             .withDataType(dataType)
-            .withChunkShape(chunkShape)
+            .withChunkShape(shardShape != null ? shardShape : chunkShape)
             .withFillValue(0)
             .withCodecs(codecs);
       if (dimensionNames != null) {
@@ -75,10 +77,10 @@ public final class ZarrJavaBackend implements ArrayBackend {
    @Override
    public void openArray(String arrayId, String relPath) throws Exception {
       StoreHandle handle = store.resolve(relPath);
-      // Rebuild the array around the metadata read from disk, with the bytes codec replaced
-      // (zarr-java 0.0.4 can not encode float32 arrays; see FloatSafeBytesCodec).
+      // Rebuild the array around the metadata read from disk, with the codecs of zarr-java
+      // 0.0.4 that have defects replaced (see CodecFixes).
       ArrayMetadata meta = Array.open(handle).metadata;
-      FloatSafeBytesCodec.replaceIn(meta.codecs);
+      CodecFixes.replaceIn(meta.codecs);
       arrays.put(arrayId, new OpenedArray(handle, meta));
    }
 

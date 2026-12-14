@@ -3,9 +3,7 @@ package org.micromanager.mmomezarr.backend;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeName;
-import dev.zarr.zarrjava.v3.codec.Codec;
 import dev.zarr.zarrjava.v3.codec.core.BytesCodec;
-import dev.zarr.zarrjava.v3.codec.core.ShardingIndexedCodec;
 
 import java.nio.ByteBuffer;
 
@@ -18,11 +16,7 @@ import java.nio.ByteBuffer;
  * itself and leaves everything else to zarr-java. It is the same codec on disk
  * ({@code "name": "bytes"}), so the arrays are read by any Zarr implementation.
  *
- * <p>It is put in place of zarr-java's codec in the arrays this library creates and opens
- * ({@link #replaceIn}). zarr-java's registry of codecs, which is global to the JVM, is left
- * alone, so other users of zarr-java in the same JVM are not affected.
- *
- * <p>Can be removed once the library moves to a zarr-java version that encodes floats.
+ * <p>Put in place of zarr-java's codec by {@link CodecFixes}. Can be removed once the library moves to a zarr-java version that encodes floats.
  */
 @JsonTypeName("bytes") // written to zarr.json under the name of the codec it stands in for
 public final class FloatSafeBytesCodec extends BytesCodec {
@@ -31,25 +25,6 @@ public final class FloatSafeBytesCodec extends BytesCodec {
    public FloatSafeBytesCodec(
          @JsonProperty(value = "configuration", required = true) Configuration configuration) {
       super(configuration);
-   }
-
-   /**
-    * Replaces every {@code bytes} codec in a codec chain by this one, including those inside
-    * a sharding codec (which holds its inner chains in arrays). To be called before zarr-java
-    * builds an array from the chain.
-    */
-   static void replaceIn(Codec[] codecs) {
-      for (int i = 0; i < codecs.length; i++) {
-         Codec codec = codecs[i];
-         if (codec instanceof ShardingIndexedCodec) {
-            ShardingIndexedCodec.Configuration config =
-                  ((ShardingIndexedCodec) codec).configuration;
-            replaceIn(config.codecs);
-            replaceIn(config.indexCodecs);
-         } else if (codec instanceof BytesCodec && !(codec instanceof FloatSafeBytesCodec)) {
-            codecs[i] = new FloatSafeBytesCodec(((BytesCodec) codec).configuration);
-         }
-      }
    }
 
    @Override

@@ -23,7 +23,8 @@ public interface ArrayBackend extends AutoCloseable {
     * @param relPath       path relative to the dataset root (forward-slash separated)
     * @param shape         initial shape
     * @param chunkShape    chunk shape (same rank as shape)
-    * @param shardShape    shard shape, or null for no sharding
+    * @param shardShape    shard shape (a whole number of chunks along each dimension), or
+    *                      null for no sharding
     * @param dtype         Zarr dtype string, e.g. {@code "uint16"}
     * @param compressionId codec id ({@code "zstd"}, {@code "blosc-zstd"}, {@code "blosc-lz4"},
     *                      or {@code "none"})

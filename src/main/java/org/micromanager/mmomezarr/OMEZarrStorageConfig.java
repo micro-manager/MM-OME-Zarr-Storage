@@ -142,7 +142,19 @@ public final class OMEZarrStorageConfig {
       return shardSizeChunks;
    }
 
+   /**
+    * Zarr v3 sharding: store several chunks in one file.
+    *
+    * @param sharding        whether to shard
+    * @param shardSizeChunks number of chunks along y and along x that a shard holds (so a
+    *                        shard holds up to shardSizeChunks squared chunks of one plane).
+    *                        Where the plane has fewer whole chunks than this along a
+    *                        dimension, the shard holds as many as fit. At least 1.
+    */
    public OMEZarrStorageConfig sharding(boolean sharding, int shardSizeChunks) {
+      if (shardSizeChunks < 1) {
+         throw new IllegalArgumentException("shardSizeChunks must be at least 1");
+      }
       this.sharding = sharding;
       this.shardSizeChunks = shardSizeChunks;
       return this;

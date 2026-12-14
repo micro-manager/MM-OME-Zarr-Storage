@@ -826,9 +826,18 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
       chunk[rank - 1] = config.getChunkX() > 0 ? Math.min(config.getChunkX(), lw) : lw;
       int[] shard = null;
       if (config.isSharding()) {
+         // A shard holds shardSizeChunks x shardSizeChunks chunks of one plane. zarr-java does
+         // not accept a shard that is larger than the array, so where the plane is smaller
+         // than that, the shard holds as many whole chunks as fit in the plane.
          shard = new int[rank];
          for (int i = 0; i < rank; i++) {
-            shard[i] = chunk[i] * (i >= rank - 2 ? config.getShardSizeChunks() : 1);
+            int chunksPerShard = 1;
+            if (i >= rank - 2) {
+               int wholeChunksInPlane = (int) (shape[i] / chunk[i]);
+               chunksPerShard = Math.max(1,
+                     Math.min(config.getShardSizeChunks(), wholeChunksInPlane));
+            }
+            shard[i] = chunk[i] * chunksPerShard;
          }
       }
       // OME-NGFF 0.5: the dimension names of an array are the names of the axes.

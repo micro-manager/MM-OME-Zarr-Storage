@@ -119,6 +119,8 @@ python verify_zarr.py            # requires: zarr>=3.0, numpy
 - **Sharding** is opt-in. Zarr v3 sharding batches many chunks into one file, which conflicts with
   frame-by-frame streaming and read-while-write latency, so it is off by default; enable it (via
   `OMEZarrStorageConfig.sharding`) for datasets where file count matters more than live-read
-  latency, ideally on lower pyramid levels.
+  latency, ideally on lower pyramid levels. A shard holds `shardSizeChunks` chunks along y and
+  along x of one plane (fewer where the plane is smaller); set `chunkXY` as well, since with the
+  default of one chunk per plane there is nothing to batch.
 - **No within-plane XY tile stitching / mosaic assembly.** Multi-field acquisitions are stored as
   separate positions rather than one stitched array (unlike NDTiff's `row`/`column` tiling).
