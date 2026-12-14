@@ -27,9 +27,11 @@ public interface ArrayBackend extends AutoCloseable {
     * @param dtype         Zarr dtype string, e.g. {@code "uint16"}
     * @param compressionId codec id ({@code "zstd"}, {@code "blosc-zstd"}, {@code "blosc-lz4"},
     *                      or {@code "none"})
+    * @param dimensionNames name of each dimension (same rank as shape), or null for none
     */
    void createArray(String arrayId, String relPath, long[] shape, int[] chunkShape,
-                    int[] shardShape, String dtype, String compressionId) throws Exception;
+                    int[] shardShape, String dtype, String compressionId,
+                    String[] dimensionNames) throws Exception;
 
    /** Open an existing array for reading (read-only load path). */
    void openArray(String arrayId, String relPath) throws Exception;

@@ -44,14 +44,19 @@ def main():
     check(root_json["node_type"] == "group", "root node_type == group")
 
     attrs = root_json.get("attributes", {})
-    ms = attrs.get("multiscales")
+    ome = attrs.get("ome")
+    check(ome is not None, "OME-NGFF metadata is under the 'ome' attribute (OME-NGFF 0.5)")
+    check(ome["version"] == "0.5", "ome version == 0.5")
+    ms = ome.get("multiscales")
     check(ms is not None, "root has multiscales (single-position layout)")
     ms0 = ms[0]
-    check(ms0["version"] == "0.5", "multiscales version == 0.5")
 
     axes = ms0["axes"]
     names = [a["name"] for a in axes]
     check(names == ["time", "channel", "y", "x"], f"axes == time,channel,y,x (got {names})")
+    for ds in ms0["datasets"]:
+        dims = json.loads((path / ds["path"] / "zarr.json").read_text()).get("dimension_names")
+        check(dims == names, f"array {ds['path']} dimension_names == axis names (got {dims})")
     check(axes[0]["type"] == "time", "time axis type")
     check(axes[1]["type"] == "channel", "channel axis type")
     check(axes[2]["type"] == "space" and axes[3]["type"] == "space", "y/x spatial type")
@@ -67,7 +72,7 @@ def main():
         check(abs(scale[2] - 0.1 * factor) < 1e-9, f"level {level} y scale == {0.1 * factor}")
         check(abs(scale[3] - 0.1 * factor) < 1e-9, f"level {level} x scale == {0.1 * factor}")
 
-    omero = attrs.get("omero")
+    omero = ome.get("omero")
     check(omero is not None, "omero block present")
     labels = [c["label"] for c in omero["channels"]]
     check(labels == ["DAPI", "GFP"], f"omero channel labels (got {labels})")

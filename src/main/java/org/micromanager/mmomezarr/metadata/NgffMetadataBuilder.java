@@ -22,8 +22,12 @@ public final class NgffMetadataBuilder {
 
    private NgffMetadataBuilder() { }
 
+   /** Key under which OME-NGFF 0.5 keeps all of its metadata in a group's attributes. */
+   public static final String OME_KEY = "ome";
+
    /**
-    * Full attributes map for an OME-Zarr image group.
+    * Full attributes map for an OME-Zarr image group: the OME-NGFF metadata, under the
+    * {@code ome} key as OME-NGFF 0.5 requires.
     *
     * @param nonSpatialAxes ordered non-spatial, non-position axes (time/channel/z/custom)
     * @param pixelSizeY     physical pixel size along y at level 0
@@ -36,20 +40,59 @@ public final class NgffMetadataBuilder {
          List<AxisInfo> nonSpatialAxes, double pixelSizeY, double pixelSizeX,
          String spatialUnit, int numLevels, PixelType pixelType) {
 
-      Map<String, Object> attrs = new LinkedHashMap<>();
-      attrs.put("multiscales", buildMultiscales(
+      Map<String, Object> ome = newOmeBlock();
+      ome.put("multiscales", buildMultiscales(
             nonSpatialAxes, pixelSizeY, pixelSizeX, spatialUnit, numLevels));
       Map<String, Object> omero = buildOmero(nonSpatialAxes, pixelType);
       if (omero != null) {
-         attrs.put("omero", omero);
+         ome.put("omero", omero);
       }
-      return attrs;
+      return wrap(ome);
    }
 
    /** Attributes for a bioformats2raw-layout container (multi-position) root group. */
    public static Map<String, Object> buildBf2RawRootAttributes() {
+      Map<String, Object> ome = newOmeBlock();
+      ome.put("bioformats2raw.layout", 3);
+      return wrap(ome);
+   }
+
+   /**
+    * Attributes for the {@code OME} group of a bioformats2raw-layout container, which lists
+    * the image groups so that readers can find them without scanning the directory.
+    *
+    * @param series paths of the image groups, relative to the root, in order
+    */
+   public static Map<String, Object> buildSeriesAttributes(List<String> series) {
+      Map<String, Object> ome = newOmeBlock();
+      ome.put("series", new ArrayList<>(series));
+      return wrap(ome);
+   }
+
+   /**
+    * The OME-NGFF metadata held in a group's attributes: what is under the {@code ome} key,
+    * or the attributes themselves for datasets written before the metadata moved there
+    * (format 1.0 of this library).
+    */
+   public static Map<String, Object> omeMetadata(Map<String, Object> attributes) {
+      Object ome = attributes.get(OME_KEY);
+      if (ome instanceof Map) {
+         @SuppressWarnings("unchecked")
+         Map<String, Object> m = (Map<String, Object>) ome;
+         return m;
+      }
+      return attributes;
+   }
+
+   private static Map<String, Object> newOmeBlock() {
+      Map<String, Object> ome = new LinkedHashMap<>();
+      ome.put("version", Version.NGFF_VERSION);
+      return ome;
+   }
+
+   private static Map<String, Object> wrap(Map<String, Object> ome) {
       Map<String, Object> attrs = new LinkedHashMap<>();
-      attrs.put("bioformats2raw.layout", 3);
+      attrs.put(OME_KEY, ome);
       return attrs;
    }
 
@@ -59,7 +102,6 @@ public final class NgffMetadataBuilder {
          List<AxisInfo> nonSpatialAxes, double pixelSizeY, double pixelSizeX,
          String spatialUnit, int numLevels) {
       Map<String, Object> ms = new LinkedHashMap<>();
-      ms.put("version", Version.NGFF_VERSION);
       ms.put("axes", buildAxes(nonSpatialAxes, spatialUnit));
       ms.put("datasets", buildDatasets(nonSpatialAxes, pixelSizeY, pixelSizeX, numLevels));
       return Collections.singletonList(ms);

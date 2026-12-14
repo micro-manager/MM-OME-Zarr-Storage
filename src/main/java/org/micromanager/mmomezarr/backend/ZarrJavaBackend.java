@@ -42,7 +42,8 @@ public final class ZarrJavaBackend implements ArrayBackend {
 
    @Override
    public void createArray(String arrayId, String relPath, long[] shape, int[] chunkShape,
-                           int[] shardShape, String dtype, String compressionId)
+                           int[] shardShape, String dtype, String compressionId,
+                           String[] dimensionNames)
          throws Exception {
       DataType dataType = DataType.valueOf(dtype.toUpperCase());
       final String comp = compressionId;
@@ -51,13 +52,16 @@ public final class ZarrJavaBackend implements ArrayBackend {
             ? c -> c.withSharding(finalShard, inner -> configureCodecs(inner, comp))
             : c -> configureCodecs(c, comp);
 
-      ArrayMetadata meta = Array.metadataBuilder()
+      dev.zarr.zarrjava.v3.ArrayMetadataBuilder builder = Array.metadataBuilder()
             .withShape(shape)
             .withDataType(dataType)
             .withChunkShape(chunkShape)
             .withFillValue(0)
-            .withCodecs(codecFn)
-            .build();
+            .withCodecs(codecFn);
+      if (dimensionNames != null) {
+         builder = builder.withDimensionNames(dimensionNames);
+      }
+      ArrayMetadata meta = builder.build();
 
       StoreHandle handle = store.resolve(relPath);
       Array array = Array.create(handle, meta, true /* existsOk */);

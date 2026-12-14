@@ -65,13 +65,20 @@ OMEZarrStorage ds = OMEZarrStorage.load("/data/acq.ome.zarr");
 
 ```
 acq.ome.zarr/
-  zarr.json                 # root group: multiscales (single-pos) OR bioformats2raw.layout
+  zarr.json                 # root group: "ome" attribute with multiscales (single-pos)
+                            # OR bioformats2raw.layout, plus the "micro-manager" namespace
   0/ 1/ 2/                  # pyramid level arrays (single-position); each a Zarr v3 array
   ome-metadata.ndjson       # per-image metadata sidecar (append-only)
 ```
 
-For multi-position data the root carries `bioformats2raw.layout` and each position is a numeric
-sub-group (`0/`, `1/`, …) containing its own `0/ 1/ 2/` level arrays.
+For multi-position data the root carries `bioformats2raw.layout`, each position is a numeric
+sub-group (`0/`, `1/`, …) containing its own `0/ 1/ 2/` level arrays, and an `OME` group lists
+the positions as `series`.
+
+The output is valid OME-NGFF 0.5: all OME-NGFF metadata of a group is under the `ome` attribute
+(with `"version": "0.5"`), and every array carries `dimension_names` equal to the axis names.
+Datasets written by versions up to 0.2.0, which had this metadata directly in the attributes
+and no `dimension_names`, are still read.
 
 Each array is ordered `[<non-spatial axes...>, y, x]`. Chunks default to one full Y×X plane per
 non-spatial index, which keeps single-frame streaming writes chunk-aligned (no read-modify-write)

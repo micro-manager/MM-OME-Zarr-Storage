@@ -24,9 +24,13 @@ class NgffMetadataBuilderTest {
       Map<String, Object> attrs = NgffMetadataBuilder.buildImageAttributes(
             axes, 0.1, 0.1, "micrometer", 3, PixelType.GRAY16);
 
-      List<Map<String, Object>> ms = (List<Map<String, Object>>) attrs.get("multiscales");
+      // OME-NGFF 0.5: everything is under "ome", which carries the version.
+      Map<String, Object> ome = (Map<String, Object>) attrs.get("ome");
+      assertEquals(Version.NGFF_VERSION, ome.get("version"));
+      assertEquals(ome, NgffMetadataBuilder.omeMetadata(attrs));
+      List<Map<String, Object>> ms = (List<Map<String, Object>>) ome.get("multiscales");
       Map<String, Object> m = ms.get(0);
-      assertEquals(Version.NGFF_VERSION, m.get("version"));
+      assertNull(m.get("version"));
 
       List<Map<String, Object>> axisDefs = (List<Map<String, Object>>) m.get("axes");
       assertEquals(4, axisDefs.size()); // time, channel, y, x
@@ -61,7 +65,8 @@ class NgffMetadataBuilderTest {
       Map<String, Object> attrs = NgffMetadataBuilder.buildImageAttributes(
             Collections.singletonList(channelAxis), 1.0, 1.0, "micrometer", 1, PixelType.GRAY16);
 
-      Map<String, Object> omero = (Map<String, Object>) attrs.get("omero");
+      Map<String, Object> omero =
+            (Map<String, Object>) NgffMetadataBuilder.omeMetadata(attrs).get("omero");
       List<Map<String, Object>> channels = (List<Map<String, Object>>) omero.get("channels");
       assertEquals(2, channels.size());
       assertEquals("DAPI", channels.get(0).get("label"));
@@ -74,7 +79,7 @@ class NgffMetadataBuilderTest {
       Map<String, Object> attrs = NgffMetadataBuilder.buildImageAttributes(
             Collections.singletonList(AxisInfo.builder("time").type(DimensionType.TIME).build()),
             1.0, 1.0, "micrometer", 1, PixelType.GRAY16);
-      assertNull(attrs.get("omero"));
-      assertTrue(attrs.containsKey("multiscales"));
+      assertNull(NgffMetadataBuilder.omeMetadata(attrs).get("omero"));
+      assertTrue(NgffMetadataBuilder.omeMetadata(attrs).containsKey("multiscales"));
    }
 }
