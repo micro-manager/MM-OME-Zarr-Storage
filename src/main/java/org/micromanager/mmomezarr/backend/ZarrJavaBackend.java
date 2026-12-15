@@ -6,6 +6,7 @@ import dev.zarr.zarrjava.store.StoreHandle;
 import dev.zarr.zarrjava.v3.Array;
 import dev.zarr.zarrjava.v3.ArrayMetadata;
 import dev.zarr.zarrjava.v3.DataType;
+import dev.zarr.zarrjava.v3.codec.Codec;
 import dev.zarr.zarrjava.v3.codec.CodecBuilder;
 
 import java.nio.ByteBuffer;
@@ -42,22 +43,31 @@ public final class ZarrJavaBackend implements ArrayBackend {
 
    @Override
    public void createArray(String arrayId, String relPath, long[] shape, int[] chunkShape,
-                           int[] shardShape, String dtype, String compressionId)
+                           int[] shardShape, String dtype, String compressionId,
+                           String[] dimensionNames)
          throws Exception {
       DataType dataType = DataType.valueOf(dtype.toUpperCase());
       final String comp = compressionId;
-      final int[] finalShard = shardShape;
-      Function<CodecBuilder, CodecBuilder> codecFn = finalShard != null
-            ? c -> c.withSharding(finalShard, inner -> configureCodecs(inner, comp))
+      // With sharding, the chunk grid of the array is made of shards (one file each), and
+      // the sharding codec divides each shard into the chunks proper.
+      final int[] innerChunkShape = chunkShape;
+      Function<CodecBuilder, CodecBuilder> codecFn = shardShape != null
+            ? c -> c.withSharding(innerChunkShape, inner -> configureCodecs(inner, comp))
             : c -> configureCodecs(c, comp);
 
-      ArrayMetadata meta = Array.metadataBuilder()
+      Codec[] codecs = codecFn.apply(new CodecBuilder(dataType)).build();
+      CodecFixes.replaceIn(codecs);
+
+      dev.zarr.zarrjava.v3.ArrayMetadataBuilder builder = Array.metadataBuilder()
             .withShape(shape)
             .withDataType(dataType)
-            .withChunkShape(chunkShape)
+            .withChunkShape(shardShape != null ? shardShape : chunkShape)
             .withFillValue(0)
-            .withCodecs(codecFn)
-            .build();
+            .withCodecs(codecs);
+      if (dimensionNames != null) {
+         builder = builder.withDimensionNames(dimensionNames);
+      }
+      ArrayMetadata meta = builder.build();
 
       StoreHandle handle = store.resolve(relPath);
       Array array = Array.create(handle, meta, true /* existsOk */);
@@ -67,7 +77,18 @@ public final class ZarrJavaBackend implements ArrayBackend {
    @Override
    public void openArray(String arrayId, String relPath) throws Exception {
       StoreHandle handle = store.resolve(relPath);
-      arrays.put(arrayId, Array.open(handle));
+      // Rebuild the array around the metadata read from disk, with the codecs of zarr-java
+      // 0.0.4 that have defects replaced (see CodecFixes).
+      ArrayMetadata meta = Array.open(handle).metadata;
+      CodecFixes.replaceIn(meta.codecs);
+      arrays.put(arrayId, new OpenedArray(handle, meta));
+   }
+
+   /** Gives access to the constructor of a zarr-java array for metadata already read. */
+   private static final class OpenedArray extends Array {
+      OpenedArray(StoreHandle handle, ArrayMetadata metadata) throws Exception {
+         super(handle, metadata);
+      }
    }
 
    @Override

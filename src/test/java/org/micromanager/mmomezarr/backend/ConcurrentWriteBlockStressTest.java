@@ -50,7 +50,7 @@ class ConcurrentWriteBlockStressTest {
       try (ZarrJavaBackend backend = new ZarrJavaBackend(root)) {
          long[] shape = {(long) GRID * CHUNK, (long) GRID * CHUNK};
          int[] chunkShape = {CHUNK, CHUNK};
-         backend.createArray("a", "a", shape, chunkShape, null, "uint16", compression.getId());
+         backend.createArray("a", "a", shape, chunkShape, null, "uint16", compression.getId(), null);
 
          int threads = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors()));
          ExecutorService pool = Executors.newFixedThreadPool(threads);

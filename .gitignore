@@ -1,0 +1,6 @@
+target/
+*.ome.zarr/
+__pycache__/
+*.pyc
+.idea/
+*.iml

@@ -7,7 +7,7 @@
 
   <groupId>org.micro-manager</groupId>
   <artifactId>MM-OME-Zarr-Storage</artifactId>
-  <version>0.3.0-SNAPSHOT</version>
+  <version>0.3.0</version>
   <packaging>jar</packaging>
 
   <name>MM-OME-Zarr-Storage</name>
@@ -45,7 +45,8 @@
     <!-- Target Java 8 so the jar is usable from the Micro-Manager build (which is Java 8).
          The source uses no Java 9+ APIs, and all dependencies (zarr-java, cdm-core, jackson)
          are Java 8 bytecode. -->
-    <maven.compiler.release>8</maven.compiler.release>
+    <maven.compiler.source>1.8</maven.compiler.source>
+    <maven.compiler.target>1.8</maven.compiler.target>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <junit.version>5.10.2</junit.version>
     <jackson.version>2.17.1</jackson.version>

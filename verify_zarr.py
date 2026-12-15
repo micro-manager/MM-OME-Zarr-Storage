@@ -20,6 +20,7 @@ import numpy as np
 import zarr
 
 DEFAULT = Path("target/verify-fixture.ome.zarr")
+SHARDED = Path("target/verify-sharded.ome.zarr")
 
 
 def fail(msg):
@@ -33,8 +34,26 @@ def check(cond, msg):
     print("  ok:", msg)
 
 
+def verify_sharded(path):
+    """A sharded dataset (written by ShardingTest): 3 time points of 10 x 7, value 1000t+10y+x."""
+    print(f"Verifying {path}")
+    meta = json.loads((path / "0" / "zarr.json").read_text())
+    check(meta["codecs"][0]["name"] == "sharding_indexed", "array is sharded")
+    inner = meta["codecs"][0]["configuration"]["chunk_shape"]
+    outer = meta["chunk_grid"]["configuration"]["chunk_shape"]
+    check(all(o % i == 0 for o, i in zip(outer, inner)) and outer != inner,
+          f"shards {outer} hold whole chunks {inner}")
+    arr = zarr.open_array(store=str(path / "0"), mode="r")
+    check(arr.shape == (3, 7, 10) and str(arr.dtype) == "uint16", "shape (3, 7, 10), uint16")
+    t, y, x = np.mgrid[0:3, 0:7, 0:10]
+    check(np.array_equal(arr[:], (1000 * t + 10 * y + x).astype(np.uint16)),
+          "all pixels of the sharded array read back exactly")
+
+
 def main():
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT
+    if len(sys.argv) == 1 and SHARDED.exists():
+        verify_sharded(SHARDED)
     if not path.exists():
         fail(f"dataset not found: {path} (run the Java VerificationFixtureTest first)")
     print(f"Verifying {path}")
@@ -44,14 +63,19 @@ def main():
     check(root_json["node_type"] == "group", "root node_type == group")
 
     attrs = root_json.get("attributes", {})
-    ms = attrs.get("multiscales")
+    ome = attrs.get("ome")
+    check(ome is not None, "OME-NGFF metadata is under the 'ome' attribute (OME-NGFF 0.5)")
+    check(ome["version"] == "0.5", "ome version == 0.5")
+    ms = ome.get("multiscales")
     check(ms is not None, "root has multiscales (single-position layout)")
     ms0 = ms[0]
-    check(ms0["version"] == "0.5", "multiscales version == 0.5")
 
     axes = ms0["axes"]
     names = [a["name"] for a in axes]
     check(names == ["time", "channel", "y", "x"], f"axes == time,channel,y,x (got {names})")
+    for ds in ms0["datasets"]:
+        dims = json.loads((path / ds["path"] / "zarr.json").read_text()).get("dimension_names")
+        check(dims == names, f"array {ds['path']} dimension_names == axis names (got {dims})")
     check(axes[0]["type"] == "time", "time axis type")
     check(axes[1]["type"] == "channel", "channel axis type")
     check(axes[2]["type"] == "space" and axes[3]["type"] == "space", "y/x spatial type")
@@ -67,7 +91,7 @@ def main():
         check(abs(scale[2] - 0.1 * factor) < 1e-9, f"level {level} y scale == {0.1 * factor}")
         check(abs(scale[3] - 0.1 * factor) < 1e-9, f"level {level} x scale == {0.1 * factor}")
 
-    omero = attrs.get("omero")
+    omero = ome.get("omero")
     check(omero is not None, "omero block present")
     labels = [c["label"] for c in omero["channels"]]
     check(labels == ["DAPI", "GFP"], f"omero channel labels (got {labels})")

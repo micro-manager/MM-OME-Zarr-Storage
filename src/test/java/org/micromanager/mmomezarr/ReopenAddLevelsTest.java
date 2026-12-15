@@ -82,7 +82,8 @@ class ReopenAddLevelsTest {
       String json = new String(Files.readAllBytes(root.resolve("zarr.json")));
       Map<String, Object> doc = JsonUtil.parseObject(json);
       Map<String, Object> attrs = (Map<String, Object>) doc.get("attributes");
-      List<Map<String, Object>> ms = (List<Map<String, Object>>) attrs.get("multiscales");
+      Map<String, Object> ome = (Map<String, Object>) attrs.get("ome");
+      List<Map<String, Object>> ms = (List<Map<String, Object>>) ome.get("multiscales");
       List<Map<String, Object>> datasets = (List<Map<String, Object>>) ms.get(0).get("datasets");
       List<Map<String, Object>> cts =
             (List<Map<String, Object>>) datasets.get(0).get("coordinateTransformations");

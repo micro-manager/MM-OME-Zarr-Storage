@@ -40,6 +40,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 public final class OMEZarrStorage implements MultiresOMEZarrAPI {
 
    private static final String MM_NS = "micro-manager";
+   /** Group of a multi-position (bioformats2raw layout) dataset that lists its positions. */
+   private static final String SERIES_GROUP = "OME";
 
    private final Path root;
    private final String name;
@@ -165,7 +167,8 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
       String summary = null;
       try {
          Map<String, Object> rootAttrs = backend.readGroupJson("");
-         multiPosition = rootAttrs.containsKey("bioformats2raw.layout");
+         multiPosition = NgffMetadataBuilder.omeMetadata(rootAttrs)
+               .containsKey("bioformats2raw.layout");
          Object mm = rootAttrs.get(MM_NS);
          if (mm instanceof Map) {
             @SuppressWarnings("unchecked")
@@ -792,6 +795,9 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
             writeImageGroup(posIndex, numResLevels);
          }
          initializedPositions.add(posIndex);
+         if (multiPosition) {
+            writeSeriesGroup();
+         }
       }
    }
 
@@ -820,13 +826,29 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
       chunk[rank - 1] = config.getChunkX() > 0 ? Math.min(config.getChunkX(), lw) : lw;
       int[] shard = null;
       if (config.isSharding()) {
+         // A shard holds shardSizeChunks x shardSizeChunks chunks of one plane. zarr-java does
+         // not accept a shard that is larger than the array, so where the plane is smaller
+         // than that, the shard holds as many whole chunks as fit in the plane.
          shard = new int[rank];
          for (int i = 0; i < rank; i++) {
-            shard[i] = chunk[i] * (i >= rank - 2 ? config.getShardSizeChunks() : 1);
+            int chunksPerShard = 1;
+            if (i >= rank - 2) {
+               int wholeChunksInPlane = (int) (shape[i] / chunk[i]);
+               chunksPerShard = Math.max(1,
+                     Math.min(config.getShardSizeChunks(), wholeChunksInPlane));
+            }
+            shard[i] = chunk[i] * chunksPerShard;
          }
       }
+      // OME-NGFF 0.5: the dimension names of an array are the names of the axes.
+      String[] dimensionNames = new String[rank];
+      for (int i = 0; i < nonSpatialAxes.size(); i++) {
+         dimensionNames[i] = nonSpatialAxes.get(i).getName();
+      }
+      dimensionNames[rank - 2] = "y";
+      dimensionNames[rank - 1] = "x";
       backend.createArray(arrayId, relPath(posIndex, level), shape, chunk, shard,
-            pixelType.zarrDtype(), config.getCompression().getId());
+            pixelType.zarrDtype(), config.getCompression().getId(), dimensionNames);
    }
 
    // -------------------------------------------------------------------------
@@ -851,6 +873,20 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
             config.getPixelSizeY(), config.getPixelSizeX(), config.getSpatialUnit(),
             totalLevels, pixelType);
       backend.writeGroupJson(groupPath(posIndex), attrs);
+   }
+
+   /**
+    * Lists the positions written so far in the {@code OME} group of a multi-position
+    * dataset, where readers of the bioformats2raw layout look for the images.
+    */
+   private void writeSeriesGroup() throws Exception {
+      List<Integer> positions = new ArrayList<>(initializedPositions);
+      java.util.Collections.sort(positions);
+      List<String> series = new ArrayList<>();
+      for (Integer posIndex : positions) {
+         series.add(groupPath(posIndex));
+      }
+      backend.writeGroupJson(SERIES_GROUP, NgffMetadataBuilder.buildSeriesAttributes(series));
    }
 
    private void rewriteAllImageGroupMetadata() throws Exception {
@@ -889,7 +925,8 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
       if (imageGroup == null) {
          return; // empty dataset
       }
-      Map<String, Object> attrs = backend.readGroupJson(imageGroup);
+      Map<String, Object> attrs =
+            NgffMetadataBuilder.omeMetadata(backend.readGroupJson(imageGroup));
       Object msObj = attrs.get("multiscales");
       if (!(msObj instanceof List) || ((List<?>) msObj).isEmpty()) {
          return;
