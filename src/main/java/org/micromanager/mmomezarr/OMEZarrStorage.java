@@ -654,12 +654,23 @@ public final class OMEZarrStorage implements MultiresOMEZarrAPI {
    // Writer queue plumbing (NDTiff-style blocking handoff)
    // -------------------------------------------------------------------------
 
+   /**
+    * A failed write as {@link #checkForWritingException} reports it. An {@link Error} (a
+    * linkage error from a jar built for another Java version, an out-of-memory error) is a
+    * failed write like any other: wrapped, so that it is reported and not lost with the
+    * writer thread's task.
+    */
+   private static Exception asException(Throwable failure) {
+      return failure instanceof Exception ? (Exception) failure
+            : new RuntimeException("Writing failed: " + failure, failure);
+   }
+
    private Future<Void> submitWrite(java.util.concurrent.Callable<Void> task) {
       FutureTask<Void> ft = new FutureTask<>(() -> {
          try {
             return task.call();
-         } catch (Exception e) {
-            writingException = e;
+         } catch (Throwable e) { // an Error too: see asException
+            writingException = asException(e);
             throw e;
          }
       });
